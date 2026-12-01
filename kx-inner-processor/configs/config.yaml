@@ -1,0 +1,67 @@
+# kx-inner-processor 运行参数
+
+tdengine:
+  # taosWS 格式：用户:密码@ws(地址:6041)/库名
+  dsn: root:taosdata@ws(10.65.104.171:6041)/kx_opc
+  # kx-opc-client 写入的超级表（每台炉一张子表 opc_<IP>）
+  super_table: opc_data
+  # 只处理以此为前缀的子表
+  table_prefix: opc_
+
+columns:
+  # 工步号
+  state: STATE
+  # 数据来源列（1 实时 / 0 补发），只处理实时行。opc_data 没有补发数据，留空
+  # （处理网关的 dbcenter_data 时设为 queue，并把 state 设为 f_33_0_0）
+  queue: ""
+  # 回写的三列，超级表上没有时自动添加（炉次号、晶编号 VARCHAR(64)，首棒 TINYINT 0/1）
+  furnace_no: inner_furnace_no
+  crystal_no: inner_crystal_no
+  is_first: is_first
+  # 上位机时间，写进台账的 start_capture_time / end_capture_time；为空或列不存在时写 NULL
+  capture_time: HEART_DATETIME
+
+ledger:
+  # 炉次台账、晶棒台账（超级表，每台炉一张子表，不存在时自动创建，每列 zstd/high 压缩）。为空则不写该表
+  furnace_table: inner_furnace_info
+  crystal_table: inner_crystal_info
+  # 在晶棒的某个时刻把主表这些列的值抄进晶棒台账（DOUBLE 列，不存在时自动添加）
+  #   source = 主表列名，column = 晶棒台账列名，源列不存在时写 NULL；at = 时刻：
+  #     crystal_start  晶棒开始那一行
+  #     neck_enter     每次进入引晶（10）那一行；引晶多次时以最后一次为准（neck_ts 同时覆盖）
+  #     neck_exit      每次从引晶跳到其他工步（不算手动 0）那一行；引晶多次时以最后一次为准
+  #     body_exit      第一段等径（13）的最后一行，离开等径时写
+  # 处理 dbcenter_data 时 source 对应：MAIN_POWER_SP→f_33_88_0、Neck_LATE_AVG_PULL_SPEED→f_33_420_0、
+  #   DB48DBD180→f_33_20_0、CRYSTAL_LENGTH→f_33_320_0（按数值比对得出）
+  values:
+    - { source: MAIN_POWER,               column: neck_main_power, at: neck_enter }    # 进入引晶时的主加功率
+    - { source: MAIN_POWER_SP,            column: neck_power_sp,   at: neck_enter }    # 引晶功率设定
+    - { source: Neck_LATE_AVG_PULL_SPEED, column: neck_late_speed, at: neck_exit }     # 引晶后段拉速
+    - { source: DB48DBD180,               column: target_diameter, at: crystal_start } # 目标直径
+    - { source: CRYSTAL_LENGTH,           column: body_length,     at: body_exit }     # 等径长度
+
+processor:
+  # 轮询新数据的周期
+  poll_interval: 5s
+  # 每张子表一次读取的行数
+  batch_size: 5000
+  # 每轮每张子表最多读几批（补历史数据时避免一张表占满一轮）
+  max_batches_per_cycle: 20
+  # 同时处理的子表数
+  workers: 8
+  # 没有处理记录的子表从什么时间开始处理：
+  #   now = 程序启动时刻，之前的数据不处理（三列保持为空），只做实时；
+  #   也可以写具体时间补历史，如 "2026-10-01 00:00:00"；为空则从最早的数据开始
+  # 已有处理记录的子表不受影响，重启后接着处理
+  start_from: now
+  # 进度文件，相对路径基于本配置文件所在目录
+  state_file: state.json
+  # 重新列出子表的周期，新炉台自动加入
+  table_refresh_interval: 1m
+  # 检查"落在进度之前、没处理到的行"的周期（网关时钟回拨时会出现），0 表示不检查
+  late_check_interval: 5m
+
+log:
+  level: info
+  # 相对路径基于本配置文件所在目录；为空则只输出到控制台（journald）
+  file: logs/kx-inner-processor.log

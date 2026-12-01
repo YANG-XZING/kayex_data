@@ -1,0 +1,18 @@
+[Unit]
+Description=KX 内部炉次号/晶编号/首棒与炉次、晶棒台账实时处理（TDengine kx_opc.opc_data）
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kxopc
+Group=kxopc
+WorkingDirectory=/opt/kx-inner-processor
+ExecStart=/opt/kx-inner-processor/kx-inner-processor -config /opt/kx-inner-processor/config.yaml
+Environment=TZ=Asia/Shanghai
+Restart=always
+RestartSec=10
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,8 @@
+/dist/
+logs/
+*.log
+*.exe
+*.test
+*.out
+state.json
+state.json.tmp
